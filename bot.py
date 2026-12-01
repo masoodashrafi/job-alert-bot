@@ -39,7 +39,7 @@ LEVER_BOARDS = {
     "Veeva Systems": "veeva",
 }
 
-# SimplifyJobs raw JSON feeds (dev branch)
+# SimplifyJobs raw JSON feeds (includes SWE, Cloud, AI/ML, Product Management & Hardware)
 SIMPLIFY_FEEDS = {
     "Internships 2027": "https://raw.githubusercontent.com/SimplifyJobs/Summer2027-Internships/dev/.github/scripts/listings.json",
     "New Grad": "https://raw.githubusercontent.com/SimplifyJobs/New-Grad-Positions/dev/.github/scripts/listings.json",
@@ -74,15 +74,19 @@ CANADA_TECH_RE = re.compile(
     r"\b(" + "|".join(re.escape(k) for k in CANADA_TECH_KEYWORDS) + r")\b", re.I
 )
 
-# Role & location regex filters
+# Role & location regex filters (covers SWE, Cloud, Product, Technical Product, Intern/Co-op, Winter/Summer 2027 & New Grad)
 EARLY_CAREER_RE = re.compile(
-    r"\b(intern|internship|co-op|coop|new grad|new graduate|university grad|"
-    r"campus|early career|entry level|entry-level|junior|2027|student|graduate)\b",
+    r"\b(intern|internship|co-op|coop|winter\s*2027|summer\s*2027|spring\s*2027|"
+    r"fall\s*2027|2027|new grad|new graduate|university grad|campus|early career|"
+    r"entry level|entry-level|junior|student|graduate|apm|rpm|rotational|"
+    r"associate product|associate technical product|associate cloud|"
+    r"cloud associate|cloud engineer i|software engineer i|developer i)\b",
     re.I,
 )
 SENIOR_EXCLUDE_RE = re.compile(
-    r"\b(senior|sr\.?|staff|principal|director|vp|vice president|manager|"
-    r"lead|head of|architect|distinguished)\b",
+    r"\b(senior|sr\.?|staff|principal|director|vp|vice president|head of|"
+    r"distinguished|lead|group product manager|engineering manager|"
+    r"senior manager|account manager|sales manager|architect|iii|iv|v)\b",
     re.I,
 )
 CANADA_LOC_RE = re.compile(
@@ -271,8 +275,8 @@ def main():
             html_body=(
                 f"<p>Your bot is live and indexed <b>{len(unique_jobs)}</b> currently open matching roles "
                 f"so your inbox won't get spammed with old postings.</p>"
-                f"<p>From now on, any new 2027 Internship or New Grad posting from your 81 target companies "
-                f"will be emailed here automatically.</p>"
+                f"<p>From now on, any new 2027 Internship, Cloud, Product/TPM, or New Grad posting from your "
+                f"81 target companies will be emailed here automatically.</p>"
             ),
         )
         print(f"Bootstrapped {len(unique_jobs)} existing jobs.")
