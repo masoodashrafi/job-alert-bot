@@ -3,6 +3,7 @@ import json
 import os
 import re
 import smtplib
+import time
 from email.mime.multipart import MIMEMultipart
 from email.mime.text import MIMEText
 import requests
@@ -10,6 +11,7 @@ import requests
 # --- CONFIGURATION ---
 SEEN_FILE = "seen_jobs.json"
 TIMEOUT = 15
+HEADERS = {"User-Agent": "Mozilla/5.0 (compatible; JobAlertBot/1.0)"}
 
 # Verified direct ATS boards (polled straight from the company's API)
 GREENHOUSE_BOARDS = {
@@ -45,6 +47,16 @@ SIMPLIFY_FEEDS = {
     "New Grad": "https://raw.githubusercontent.com/SimplifyJobs/New-Grad-Positions/dev/.github/scripts/listings.json",
 }
 
+# Microsoft direct Eightfold queries (Canada + U.S., all disciplines: SWE, Cloud, CSA, Solutions, PM/TPM, IT)
+MICROSOFT_QUERIES = [
+    ("intern", "Canada"),
+    ("university", "Canada"),
+    ("early career", "Canada"),
+    ("intern", "United States"),
+    ("university", "United States"),
+    ("early career", "United States"),
+]
+
 MAG7_KEYWORDS = [
     "google", "alphabet", "amazon", "aws", "apple", "meta",
     "microsoft", "nvidia", "tesla",
@@ -74,19 +86,21 @@ CANADA_TECH_RE = re.compile(
     r"\b(" + "|".join(re.escape(k) for k in CANADA_TECH_KEYWORDS) + r")\b", re.I
 )
 
-# Role & location regex filters (covers SWE, Cloud, Product, Technical Product, Intern/Co-op, Winter/Summer 2027 & New Grad)
+# Role & location regex filters (covers SWE, Cloud, CSA, Solutions, PM/TPM, IT — Intern/Co-op, 2027 & New Grad/Early Career)
 EARLY_CAREER_RE = re.compile(
     r"\b(intern|internship|co-op|coop|winter\s*2027|summer\s*2027|spring\s*2027|"
-    r"fall\s*2027|2027|new grad|new graduate|university grad|campus|early career|"
-    r"entry level|entry-level|junior|student|graduate|apm|rpm|rotational|"
-    r"associate product|associate technical product|associate cloud|"
-    r"cloud associate|cloud engineer i|software engineer i|developer i)\b",
+    r"fall\s*2027|2027|new grad|new graduate|university grad|university|"
+    r"campus|early career|early in profession|entry level|entry-level|junior|"
+    r"student|graduate|aspire|apm|rpm|rotational|ic1|ic2|l59|l60|"
+    r"associate\s+(product|technical|cloud|solutions?|customer|program|it|systems?|support|consultant)|"
+    r"(cloud|software|solutions?|customer|systems?|it|support|security|network)\s+(engineer|architect|specialist|analyst|developer)\s+(i|1))\b",
     re.I,
 )
 SENIOR_EXCLUDE_RE = re.compile(
     r"\b(senior|sr\.?|staff|principal|director|vp|vice president|head of|"
-    r"distinguished|lead|group product manager|engineering manager|"
-    r"senior manager|account manager|sales manager|architect|iii|iv|v)\b",
+    r"distinguished|lead|chief|group product manager|engineering manager|"
+    r"senior manager|account manager|sales manager|enterprise architect|"
+    r"ii|iii|iv|v)\b",
     re.I,
 )
 CANADA_LOC_RE = re.compile(
@@ -200,6 +214,51 @@ def fetch_lever():
     return jobs
 
 
+def fetch_microsoft():
+    jobs = []
+    endpoint = "https://apply.careers.microsoft.com/api/pcsx/search"
+    for idx, (query, loc_filter) in enumerate(MICROSOFT_QUERIES):
+        if idx > 0:
+            time.sleep(1.5)  # Gentle pacing for Eightfold rate limits
+        try:
+            r = requests.get(
+                endpoint,
+                params={
+                    "domain": "microsoft.com",
+                    "query": query,
+                    "location": loc_filter,
+                    "start": 0,
+                    "sort_by": "timestamp",
+                },
+                headers=HEADERS,
+                timeout=TIMEOUT,
+            )
+            if r.status_code in (403, 405, 429):
+                print(f"[Microsoft rate-limited] HTTP {r.status_code}, backing off until next run.")
+                break
+            if r.status_code != 200:
+                continue
+            positions = (r.json().get("data") or {}).get("positions") or []
+            for p in positions:
+                title = p.get("name", "")
+                locs = p.get("locations") or []
+                loc_str = ", ".join(locs) if isinstance(locs, list) else str(locs)
+                pos_url = p.get("positionUrl", "")
+                url = f"https://apply.careers.microsoft.com{pos_url}" if pos_url.startswith("/") else pos_url
+                if url and is_early_career(title) and is_valid_location(loc_str, is_mag7=True):
+                    jobs.append({
+                        "id": f"msft:{p.get('id') or url}",
+                        "company": "Microsoft",
+                        "title": title,
+                        "location": loc_str or loc_filter,
+                        "url": url,
+                        "source": "Direct (Microsoft)",
+                    })
+        except Exception as e:
+            print(f"[Microsoft error] {query}/{loc_filter}: {e}")
+    return jobs
+
+
 def fetch_simplify():
     jobs = []
     for label, feed_url in SIMPLIFY_FEEDS.items():
@@ -253,7 +312,13 @@ def main():
     first_run = not os.path.exists(SEEN_FILE)
     seen = set(json.load(open(SEEN_FILE))) if not first_run else set()
 
-    all_jobs = fetch_greenhouse() + fetch_ashby() + fetch_lever() + fetch_simplify()
+    all_jobs = (
+        fetch_greenhouse()
+        + fetch_ashby()
+        + fetch_lever()
+        + fetch_microsoft()
+        + fetch_simplify()
+    )
 
     # Deduplicate by URL across sources
     unique_jobs = {}
@@ -275,8 +340,8 @@ def main():
             html_body=(
                 f"<p>Your bot is live and indexed <b>{len(unique_jobs)}</b> currently open matching roles "
                 f"so your inbox won't get spammed with old postings.</p>"
-                f"<p>From now on, any new 2027 Internship, Cloud, Product/TPM, or New Grad posting from your "
-                f"81 target companies will be emailed here automatically.</p>"
+                f"<p>From now on, any new 2027 Internship, Cloud/CSA, Solutions, IT, Product/TPM, or New Grad posting "
+                f"from your 81 target companies will be emailed here automatically.</p>"
             ),
         )
         print(f"Bootstrapped {len(unique_jobs)} existing jobs.")
